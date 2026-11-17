@@ -211,7 +211,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let final_status = if spell_enabled {
             if io::stdin().is_terminal() {
-                spell::check_and_correct_interactively(&final_status, custom_dict_path)?
+                match spell::check_and_correct_interactively(&final_status, custom_dict_path)? {
+                    spell::InteractiveResult::Corrected(msg) => msg,
+                    spell::InteractiveResult::Aborted => {
+                        return Ok(());
+                    }
+                }
             } else {
                 let warnings = spell::check_message(&final_status, custom_dict_path);
                 for warning in &warnings {

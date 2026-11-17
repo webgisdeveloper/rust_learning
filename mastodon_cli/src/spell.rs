@@ -184,42 +184,36 @@ impl SpellChecker {
             Path::new("/usr/share/dict/american-english"),
         ];
         for dict_path in &system_dicts {
-            if dict_path.exists() {
-                if let Ok(content) = fs::read_to_string(dict_path) {
-                    for line in content.lines() {
-                        let word = line.trim().split('/').next().unwrap_or("").trim();
-                        if !word.is_empty() && word.chars().all(|c| c.is_alphabetic() || c == '\'') {
-                            words.insert(word.to_lowercase());
-                        }
+            if let Ok(content) = fs::read_to_string(dict_path) {
+                for line in content.lines() {
+                    let word = line.trim().split('/').next().unwrap_or("").trim();
+                    if !word.is_empty() && word.chars().all(|c| c.is_alphabetic() || c == '\'') {
+                        words.insert(word.to_lowercase());
                     }
                 }
             }
         }
 
         // 3. Load default user personal dictionary (~/.config/mastodon_cli/dict.txt)
-        if let Some(user_dict_path) = default_personal_dict_path() {
-            if user_dict_path.exists() {
-                if let Ok(content) = fs::read_to_string(&user_dict_path) {
-                    for line in content.lines() {
-                        let word = line.trim();
-                        if !word.is_empty() {
-                            words.insert(word.to_lowercase());
-                        }
-                    }
+        if let Some(user_dict_path) = default_personal_dict_path()
+            && let Ok(content) = fs::read_to_string(&user_dict_path)
+        {
+            for line in content.lines() {
+                let word = line.trim();
+                if !word.is_empty() {
+                    words.insert(word.to_lowercase());
                 }
             }
         }
 
         // 4. Load explicit custom dictionary if provided
-        if let Some(path) = custom_dict {
-            if path.exists() {
-                if let Ok(content) = fs::read_to_string(path) {
-                    for line in content.lines() {
-                        let word = line.trim();
-                        if !word.is_empty() {
-                            words.insert(word.to_lowercase());
-                        }
-                    }
+        if let Some(path) = custom_dict
+            && let Ok(content) = fs::read_to_string(path)
+        {
+            for line in content.lines() {
+                let word = line.trim();
+                if !word.is_empty() {
+                    words.insert(word.to_lowercase());
                 }
             }
         }
@@ -283,7 +277,7 @@ impl SpellChecker {
 
         for dict_word in &self.words {
             // Quick length filter: skip words with length difference > 3
-            let len_diff = (dict_word.len() as isize - query_lc.len() as isize).abs() as usize;
+            let len_diff = dict_word.len().abs_diff(query_lc.len());
             if len_diff > 3 {
                 continue;
             }
@@ -501,12 +495,21 @@ pub(crate) fn check_message(text: &str, custom_dict: Option<&Path>) -> Vec<Spell
     warnings
 }
 
+/// Result of interactive correction prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InteractiveResult {
+    /// User confirmed or corrected the text.
+    Corrected(String),
+    /// User chose to abort the operation.
+    Aborted,
+}
+
 /// Prompt user interactively in terminal mode for spell check corrections.
-/// Returns the corrected message text.
+/// Returns the corrected message text or indicates an abort.
 pub(crate) fn check_and_correct_interactively(
     message: &str,
     custom_dict: Option<&Path>,
-) -> io::Result<String> {
+) -> io::Result<InteractiveResult> {
     let stdin = io::stdin();
     let stderr = io::stderr();
     check_and_correct_with_io(message, custom_dict, stdin.lock(), stderr)
@@ -518,10 +521,10 @@ pub(crate) fn check_and_correct_with_io<R: io::BufRead, W: io::Write>(
     custom_dict: Option<&Path>,
     mut reader: R,
     mut writer: W,
-) -> io::Result<String> {
+) -> io::Result<InteractiveResult> {
     let warnings = check_message(message, custom_dict);
     if warnings.is_empty() {
-        return Ok(message.to_string());
+        return Ok(InteractiveResult::Corrected(message.to_string()));
     }
 
     let mut corrected = message.to_string();
@@ -555,7 +558,7 @@ pub(crate) fn check_and_correct_with_io<R: io::BufRead, W: io::Write>(
             if n == 0 {
                 // EOF / Ctrl-D
                 writeln!(writer, "\nAborted. Message not posted.")?;
-                std::process::exit(0);
+                return Ok(InteractiveResult::Aborted);
             }
 
             // Split an optional inline replacement off the verb:
@@ -569,7 +572,7 @@ pub(crate) fn check_and_correct_with_io<R: io::BufRead, W: io::Write>(
             match verb.to_ascii_lowercase().as_str() {
                 "a" | "q" => {
                     writeln!(writer, "Aborted. Message not posted.")?;
-                    std::process::exit(0);
+                    return Ok(InteractiveResult::Aborted);
                 }
                 "i" => {
                     if let Err(e) = add_word_to_personal_dict(&warning.word, custom_dict) {
@@ -581,10 +584,13 @@ pub(crate) fn check_and_correct_with_io<R: io::BufRead, W: io::Write>(
                 }
                 "r" | "e" | "c" => {
                     let replacement = match inline {
-                        Some(word) => word.to_string(),
+                        Some(word) => Some(word.to_string()),
                         None => prompt_replacement_word(&mut reader, &mut writer)?,
                     };
-                    break Choice::Replace(replacement);
+                    match replacement {
+                        Some(word) => break Choice::Replace(word),
+                        None => return Ok(InteractiveResult::Aborted),
+                    }
                 }
                 _ => match verb.parse::<usize>() {
                     Ok(0) => break Choice::Keep,
@@ -620,14 +626,14 @@ pub(crate) fn check_and_correct_with_io<R: io::BufRead, W: io::Write>(
     }
 
     writeln!(writer, "\nFinal corrected message: {}", corrected)?;
-    Ok(corrected)
+    Ok(InteractiveResult::Corrected(corrected))
 }
 
 /// Prompts the user to enter a custom word to replace the misspelled word.
 fn prompt_replacement_word<R: io::BufRead, W: io::Write>(
     reader: &mut R,
     writer: &mut W,
-) -> io::Result<String> {
+) -> io::Result<Option<String>> {
     loop {
         write!(writer, "Enter replacement word: ")?;
         writer.flush()?;
@@ -637,7 +643,7 @@ fn prompt_replacement_word<R: io::BufRead, W: io::Write>(
         if n == 0 {
             // EOF / Ctrl-D
             writeln!(writer, "\nAborted. Message not posted.")?;
-            std::process::exit(0);
+            return Ok(None);
         }
 
         let trimmed = input.trim();
@@ -646,7 +652,7 @@ fn prompt_replacement_word<R: io::BufRead, W: io::Write>(
             continue;
         }
 
-        return Ok(trimmed.to_string());
+        return Ok(Some(trimmed.to_string()));
     }
 }
 
@@ -782,9 +788,13 @@ mod tests {
         ];
         for (input, expected, fragments) in cases {
             let mut output = Vec::new();
-            let result =
+            let res =
                 check_and_correct_with_io("Helo world!", None, input.as_bytes(), &mut output)
                     .unwrap();
+            let result = match res {
+                InteractiveResult::Corrected(text) => text,
+                InteractiveResult::Aborted => panic!("unexpected abort"),
+            };
             if expected.is_empty() {
                 assert_ne!(result, "Helo world!", "input={input:?}");
                 assert!(result.ends_with(" world!"), "input={input:?} -> {result:?}");
@@ -795,6 +805,20 @@ mod tests {
             for fragment in fragments.iter() {
                 assert!(out.contains(fragment), "input={input:?} missing {fragment:?}");
             }
+        }
+    }
+
+    #[test]
+    fn test_interactive_correction_abort() {
+        let abort_cases = ["a\n", "q\n", ""];
+        for input in abort_cases {
+            let mut output = Vec::new();
+            let res =
+                check_and_correct_with_io("Helo world!", None, input.as_bytes(), &mut output)
+                    .unwrap();
+            assert_eq!(res, InteractiveResult::Aborted, "input={input:?}");
+            let out = String::from_utf8(output).unwrap();
+            assert!(out.contains("Aborted. Message not posted."));
         }
     }
 }

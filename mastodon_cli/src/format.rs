@@ -330,9 +330,9 @@ pub(crate) fn format_status(index: usize, status: &Status) -> String {
     // We use saturating_sub to avoid underflow if title is absurdly long.
     let remaining_border = box_width.saturating_sub(title_len + 4);
     output.push_str(&format!(
-        "┌──{}{}\n",
+        "┌──{}{}┐\n",
         header_title,
-        format!("{}┐", "─".repeat(remaining_border))
+        "─".repeat(remaining_border)
     ));
 
     // --- 2. Metadata indicators (reply / image) ---

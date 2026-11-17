@@ -65,7 +65,7 @@ All modules use `pub(crate)` — visible inside the crate but not outside. Good 
 2. **Model/helper** in `src/api.rs` — extend `StatusRequest` or add new struct + `api_url`-based function. Keep URL building via `api_url`.
 3. **Pure logic** in `src/format.rs` — if it’s text/display, keep it here (testable without network).
 4. **Wire** in `src/main.rs` — resolve config via `resolve_instance` pattern, use shared `Client`, handle `is_success()` + `error_text` + `process::exit(1)` on failure.
-5. **Test** — add unit test in `format.rs` or `main.rs` `#[cfg(test)]` (aim for `cargo test` still passing; current: 9 tests). For display, assert `contains("…")` and box borders.
+5. **Test** — add unit test in `format.rs`, `spell.rs`, or `main.rs` `#[cfg(test)]` (aim for `cargo test` still passing; current: 29 tests). For display, assert `contains("…")` and box borders.
 6. **Verify** — `cargo check && cargo test` (and `cargo build --release` if you want the binary). Update `README.md` flags if you added CLI surface.
 
 Example: adding `--visibility` would touch `cli.rs` (`visibility: Option<String>`), `api.rs` (`StatusRequest.visibility`), `main.rs` (pass through), plus a serialization test.

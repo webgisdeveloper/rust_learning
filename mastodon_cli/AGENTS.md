@@ -33,5 +33,5 @@
 - Reuse `Client::new()`; validate via `clap value_parser`; keep `format.rs` and `spell.rs` pure/testable
 
 ## Verification
-- `cargo check` / `cargo test` (21 tests: emoji/html/wrap/box/URL/spell check/tokenization/custom dict) / `cargo build --release`
+- `cargo check` / `cargo test` (29 tests: emoji/html/wrap/box/URL/spell check/tokenization/custom dict/interactive prompts) / `cargo build --release`
 

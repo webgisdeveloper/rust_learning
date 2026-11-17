@@ -143,10 +143,20 @@ pub(crate) async fn upload_media(
     let file_bytes = std::fs::read(file_path)
         .map_err(|e| format!("Failed to read image file {file_path}: {e}"))?;
 
-    // Create a multipart part from raw bytes. `file_name` is required by the
-    // API; we keep it simple ("image.jpg") — Mastodon sniffs the MIME type.
-    // Future improvement: guess MIME from extension via `mime_guess`.
-    let part = reqwest::multipart::Part::bytes(file_bytes).file_name("image.jpg");
+    // Determine the filename and MIME type (e.g. image/png, image/jpeg).
+    // Mastodon can reject uploads if the MIME type is missing or incorrect.
+    let path = std::path::Path::new(file_path);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("image.jpg");
+    let mime_type = mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .to_string();
+
+    let part = reqwest::multipart::Part::bytes(file_bytes)
+        .file_name(file_name.to_string())
+        .mime_str(&mime_type)?;
     let form = reqwest::multipart::Form::new().part("file", part);
 
     // Send the request. `AUTHORIZATION: Bearer <token>` is the Mastodon auth

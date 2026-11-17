@@ -65,6 +65,10 @@ cargo run -- --message "I am eating an :apple: :smile:" --token your_access_toke
 - `-i, --image <PATH>`: Path to an image to upload with the message (Optional).
 - `-t, --token <TOKEN>`: The Mastodon API access token (Optional if `MASTODON_TOKEN` is set).
 - `--instance <URL>`: Mastodon instance URL (defaults to `https://mastodon.social`; `MASTODON_INSTANCE` is also supported).
+- `-l, --list <N>` (alias `--limit`): Number of recent statuses to fetch in list mode (1..=40, default: 5).
+- `--spell-check [true|false]`: US English spell check before posting (default: true).
+- `--no-spell-check`: Explicitly disable US English spell check.
+- `--custom-dict <PATH>`: Optional path to a custom dictionary file (one word per line).
 - `-h, --help`: Print help message.
 - `-V, --version`: Print version information.
 
@@ -74,6 +78,7 @@ cargo run -- --message "I am eating an :apple: :smile:" --token your_access_toke
 - `src/cli.rs`: `clap` argument definitions.
 - `src/api.rs`: Mastodon API models, URL construction, and media upload.
 - `src/format.rs`: HTML cleanup, emoji replacement, text wrapping, and status rendering.
+- `src/spell.rs`: US English spell checking, tokenization, suggestions, and personal dictionary management.
 
 ## Technical Overview
 
@@ -85,3 +90,4 @@ This tool uses the following industry-standard Rust crates:
 - **`serde`**: The serialization framework used to turn Rust structs into JSON payloads.
 - **`html-escape`**: Used to decode HTML entities (like `&gt;` to `>`) in retrieved status content.
 - **`emojis`**: Provides a comprehensive database of Unicode emojis for shortcode replacement.
+- **`mime_guess`**: Detects media MIME types for accurate multipart file uploads.
