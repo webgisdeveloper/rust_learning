@@ -58,6 +58,4 @@ pub struct IpApiResponse {
     pub city: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
-    pub zip: Option<String>,
-    pub query: Option<String>,
 }

@@ -61,7 +61,7 @@ pub fn get_weather_by_coords(
 /// Falls back to ipinfo.io if the primary service fails.
 pub fn auto_detect_location() -> Result<GeoResult, Box<dyn std::error::Error>> {
     // Primary: ip-api.com
-    let primary_url = "http://ip-api.com/json/?fields=status,message,country,countryCode,region,regionName,city,lat,lon,zip,query";
+    let primary_url = "http://ip-api.com/json/?fields=status,message,country,countryCode,region,regionName,city,lat,lon";
     println!("{} {}", "Auto-detecting location via IP:".blue(), primary_url.blue().underline());
     let resp = reqwest::blocking::get(primary_url)?;
     let ip: IpApiResponse = resp.json()?;
