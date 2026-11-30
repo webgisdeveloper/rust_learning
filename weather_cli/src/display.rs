@@ -37,6 +37,13 @@ pub fn display_weather_info(
         "Temperature: {} °C",
         format!("{:.1}", weather_info.main.temp).cyan()
     );
+    if let (Some(min), Some(max)) = (weather_info.main.temp_min, weather_info.main.temp_max) {
+        println!(
+            "High/Low: {} / {} °C",
+            format!("{:.1}", max).green(),
+            format!("{:.1}", min).blue()
+        );
+    }
     println!(
         "Humidity: {} %",
         format!("{:.0}", weather_info.main.humidity).cyan()

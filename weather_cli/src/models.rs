@@ -25,6 +25,10 @@ pub struct Weather {
 #[derive(Deserialize, Debug)]
 pub struct Main {
     pub temp: f64,
+    #[serde(default)]
+    pub temp_min: Option<f64>,
+    #[serde(default)]
+    pub temp_max: Option<f64>,
     pub humidity: f64,
     pub pressure: f64,
 }
