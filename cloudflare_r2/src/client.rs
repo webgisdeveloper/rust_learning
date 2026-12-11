@@ -40,8 +40,17 @@ pub fn build_client(endpoint_url: &str, access_key: &str, secret_key: &str) -> a
         "r2",
     );
 
+    // The SDK default HTTPS stack links both aws-lc and a legacy rustls.
+    // ring is enough for R2 and keeps the release binary smaller.
+    let http_client = aws_smithy_http_client::Builder::new()
+        .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
+            aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
+        ))
+        .build_https();
+
     let s3_config = aws_sdk_s3::config::Builder::new()
         .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
+        .http_client(http_client)
         .endpoint_url(endpoint_url)
         .credentials_provider(credentials)
         .region(aws_sdk_s3::config::Region::new("auto"))
