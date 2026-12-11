@@ -18,7 +18,7 @@ pub async fn run_presign(args: PresignArgs, verbose: bool) -> anyhow::Result<()>
         );
     }
 
-    let client = build_client(&endpoint_url, &args.r2.access_key, &args.r2.secret_key).await;
+    let client = build_client(&endpoint_url, &args.r2.access_key, &args.r2.secret_key);
     let cfg = PresigningConfig::builder()
         .expires_in(Duration::from_secs(args.expires))
         .build()

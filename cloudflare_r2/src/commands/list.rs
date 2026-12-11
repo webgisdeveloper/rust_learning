@@ -21,7 +21,7 @@ pub async fn run_list(args: ListArgs, verbose: bool) -> anyhow::Result<()> {
         );
     }
 
-    let client = build_client(&endpoint_url, &args.r2.access_key, &args.r2.secret_key).await;
+    let client = build_client(&endpoint_url, &args.r2.access_key, &args.r2.secret_key);
 
     list_objects(
         &client,
@@ -33,15 +33,41 @@ pub async fn run_list(args: ListArgs, verbose: bool) -> anyhow::Result<()> {
     .await
 }
 
-async fn fetch_object_metadata(
+/// Head objects in list order. `buffered` keeps that order while still overlapping requests.
+async fn fetch_long_page(
     client: &aws_sdk_s3::Client,
     bucket: &str,
-    key: &str,
-) -> (String, String) {
-    head_stat(client, bucket, key)
-        .await
-        .map(|info| (info.host, info.description))
-        .unwrap_or_else(|_| ("-".to_string(), "-".to_string()))
+    page_items: Vec<(String, u64, String)>,
+) -> anyhow::Result<Vec<LongListItem>> {
+    let mut out = Vec::with_capacity(page_items.len());
+    let mut stream = stream::iter(page_items)
+        .map(|(key, size, modified)| async move {
+            if key == "<no-key>" {
+                return Ok::<_, anyhow::Error>(LongListItem {
+                    key,
+                    size,
+                    modified,
+                    host: "-".to_string(),
+                    description: "-".to_string(),
+                });
+            }
+            let info = head_stat(client, bucket, &key)
+                .await
+                .with_context(|| format!("failed to read metadata for {key}"))?;
+            Ok(LongListItem {
+                key,
+                size,
+                modified,
+                host: info.host,
+                description: info.description,
+            })
+        })
+        .buffered(MAX_CONCURRENT_METADATA_FETCHES);
+
+    while let Some(item) = stream.next().await {
+        out.push(item?);
+    }
+    Ok(out)
 }
 
 async fn list_objects(
@@ -95,25 +121,20 @@ async fn list_objects(
                 })
                 .collect();
 
-            total += page_items.len();
-
-            let client_ref = client;
-            let fetched = stream::iter(page_items)
-                .map(|(key, size, modified)| async move {
-                    let (host, description) = fetch_object_metadata(client_ref, bucket, &key).await;
-                    LongListItem {
-                        key,
-                        size,
-                        modified,
-                        host,
-                        description,
-                    }
-                })
-                .buffer_unordered(MAX_CONCURRENT_METADATA_FETCHES)
-                .collect::<Vec<_>>()
-                .await;
-
-            long_items.extend(fetched);
+            match fetch_long_page(client, bucket, page_items).await {
+                Ok(items) => {
+                    total += items.len();
+                    long_items.extend(items);
+                }
+                Err(err) => {
+                    // A later page must not hide objects already fetched.
+                    print_long_table(&long_items);
+                    return Err(err).context(format!(
+                        "failed while listing s3://{bucket}/; printed {} object(s) before the error",
+                        long_items.len()
+                    ));
+                }
+            }
         } else {
             for object in contents {
                 total += 1;
@@ -129,6 +150,9 @@ async fn list_objects(
         continuation_token = response.next_continuation_token().map(str::to_owned);
 
         if continuation_token.is_none() {
+            if long {
+                print_long_table(&long_items);
+            }
             bail!("R2 returned a truncated object list without a continuation token");
         }
     }

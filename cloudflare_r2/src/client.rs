@@ -21,12 +21,17 @@ pub fn derive_endpoint(endpoint: Option<&str>, account_id: Option<&str>) -> Opti
     (!account_id.is_empty()).then(|| format!("https://{account_id}.r2.cloudflarestorage.com"))
 }
 
-/// Configures and builds the AWS S3 Client for R2.
-pub async fn build_client(
-    endpoint_url: &str,
-    access_key: &str,
-    secret_key: &str,
-) -> aws_sdk_s3::Client {
+/// Configures and builds an S3 client for Cloudflare R2.
+///
+/// Credentials and the endpoint are set explicitly. This does not call
+/// `aws_config::load_from_env`, which would consult profiles and IMDS even
+/// though those credentials are discarded.
+///
+/// Flexible checksums stay off. SDK defaults (`WhenSupported`) attach
+/// checksum headers that R2 rejects and that get signed into presigned PUT URLs.
+/// Path-style addressing is forced so bucket names that are not valid DNS
+/// labels still work against the account endpoint.
+pub fn build_client(endpoint_url: &str, access_key: &str, secret_key: &str) -> aws_sdk_s3::Client {
     let credentials = aws_sdk_s3::config::Credentials::new(
         access_key.to_owned(),
         secret_key.to_owned(),
@@ -35,11 +40,14 @@ pub async fn build_client(
         "r2",
     );
 
-    let base_config = aws_config::load_from_env().await;
-    let s3_config = aws_sdk_s3::config::Builder::from(&base_config)
+    let s3_config = aws_sdk_s3::config::Builder::new()
+        .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
         .endpoint_url(endpoint_url)
         .credentials_provider(credentials)
-        .region(aws_config::Region::new("auto"))
+        .region(aws_sdk_s3::config::Region::new("auto"))
+        .force_path_style(true)
+        .request_checksum_calculation(aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired)
+        .response_checksum_validation(aws_sdk_s3::config::ResponseChecksumValidation::WhenRequired)
         .build();
 
     aws_sdk_s3::Client::from_conf(s3_config)
@@ -83,5 +91,11 @@ mod tests {
     fn returns_hostname() {
         let host = get_hostname();
         assert!(!host.is_empty());
+    }
+
+    #[test]
+    fn builds_client_without_env_lookup() {
+        let client = build_client("https://abc.r2.cloudflarestorage.com", "ak", "sk");
+        let _ = client;
     }
 }

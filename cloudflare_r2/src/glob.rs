@@ -18,12 +18,26 @@ pub fn derive_list_prefix(pattern: &str) -> String {
     pattern[..first].to_string()
 }
 
-/// Check whether a key matches a glob pattern using `glob::Pattern`.
-#[allow(dead_code)]
-pub fn glob_pattern_matches(pattern: &str, key: &str) -> anyhow::Result<bool> {
+/// `*` and `?` do not match `/`. `**` is a whole path component and does.
+///
+/// `glob::Pattern::matches` defaults to letting `*` cross separators, which
+/// made `delete "*.jpg"` remove every JPEG in the bucket. Shell globs do not
+/// work that way.
+pub fn remote_match_options() -> glob::MatchOptions {
+    glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    }
+}
+
+/// Check whether a key matches a glob pattern.
+/// `*` does not match `/`; use `**` to match across prefixes.
+#[cfg(test)]
+fn glob_pattern_matches(pattern: &str, key: &str) -> anyhow::Result<bool> {
     let pat =
         glob::Pattern::new(pattern).with_context(|| format!("invalid glob pattern: {pattern}"))?;
-    Ok(pat.matches(key))
+    Ok(pat.matches_with(key, remote_match_options()))
 }
 
 /// Expand CLI file arguments that may contain wildcards (e.g. "*.gif", "mm*.jpg").
@@ -34,15 +48,17 @@ pub fn expand_file_patterns(patterns: &[String]) -> anyhow::Result<Vec<PathBuf>>
     let mut expanded: Vec<PathBuf> = Vec::new();
     for pat in patterns {
         if is_glob_pattern(pat) {
-            let entries =
-                glob::glob(pat).with_context(|| format!("invalid glob pattern: {pat}"))?;
+            let entries = glob::glob_with(pat, remote_match_options())
+                .with_context(|| format!("invalid glob pattern: {pat}"))?;
             let mut matched: Vec<PathBuf> = Vec::new();
             for entry in entries {
-                matched.push(
-                    entry.with_context(|| {
-                        format!("failed to read glob result for pattern: {pat}")
-                    })?,
-                );
+                let path = entry
+                    .with_context(|| format!("failed to read glob result for pattern: {pat}"))?;
+                // Recursive patterns also match directories. Skip those so
+                // `**/*` uploads files instead of failing on the first folder.
+                if path.is_file() {
+                    matched.push(path);
+                }
             }
             if matched.is_empty() {
                 bail!("no files matched pattern: {pat}");
@@ -89,7 +105,7 @@ pub async fn expand_single_remote_pattern(
             .context("list_objects failed — check bucket, credentials, endpoint and network")?;
         for obj in resp.contents() {
             if let Some(k) = obj.key()
-                && pat.matches(k)
+                && pat.matches_with(k, remote_match_options())
             {
                 matched.push(k.to_string());
             }
@@ -176,19 +192,27 @@ mod tests {
         assert_eq!(derive_list_prefix("plain.txt"), "plain.txt");
         assert_eq!(derive_list_prefix("a[bc].txt"), "a");
         assert_eq!(derive_list_prefix("file?.txt"), "file");
+        assert_eq!(derive_list_prefix("**/*.jpg"), "");
+        assert_eq!(derive_list_prefix("images/**/*.jpg"), "images/");
     }
 
     #[test]
     fn matches_glob_pattern_for_keys() {
         assert!(glob_pattern_matches("*.gif", "a.gif").unwrap());
-        assert!(glob_pattern_matches("*.gif", "dir/a.gif").unwrap());
+        assert!(!glob_pattern_matches("*.gif", "dir/a.gif").unwrap());
+        assert!(glob_pattern_matches("**/*.gif", "a.gif").unwrap());
+        assert!(glob_pattern_matches("**/*.gif", "dir/a.gif").unwrap());
         assert!(glob_pattern_matches("mm*.jpg", "mm1.jpg").unwrap());
         assert!(!glob_pattern_matches("mm*.jpg", "xx1.jpg").unwrap());
         assert!(glob_pattern_matches("images/*.jpg", "images/a.jpg").unwrap());
+        assert!(!glob_pattern_matches("images/*.jpg", "images/sub/a.jpg").unwrap());
+        assert!(glob_pattern_matches("images/**/*.jpg", "images/sub/a.jpg").unwrap());
         assert!(glob_pattern_matches("*.jpg", "a.jpg").unwrap());
+        assert!(!glob_pattern_matches("*", "dir/a.jpg").unwrap());
         assert!(glob_pattern_matches("a[bc].txt", "ab.txt").unwrap());
         assert!(!glob_pattern_matches("a[bc].txt", "ad.txt").unwrap());
         assert!(glob_pattern_matches("file?.txt", "file1.txt").unwrap());
+        assert!(!glob_pattern_matches("file?.txt", "dir/file1.txt").unwrap());
     }
 
     #[test]
@@ -222,12 +246,34 @@ mod tests {
         assert_eq!(names2, vec!["mm1.jpg".to_string(), "mm2.jpg".to_string()]);
 
         let plain = dir.join("note.txt").to_string_lossy().to_string();
-        let res3 = expand_file_patterns(&[plain.clone()]).unwrap();
+        let res3 = expand_file_patterns(std::slice::from_ref(&plain)).unwrap();
         assert_eq!(res3.len(), 1);
         assert_eq!(res3[0].file_name().unwrap().to_string_lossy(), "note.txt");
 
         let no_match = dir.join("nope*.gif").to_string_lossy().to_string();
         assert!(expand_file_patterns(&[no_match]).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn glob_skips_directories() {
+        let dir =
+            std::env::temp_dir().join(format!("cloudflare_r2_test_skipdir_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        std::fs::write(dir.join("a.gif"), b"x").unwrap();
+        std::fs::write(dir.join("nested").join("b.gif"), b"x").unwrap();
+        std::fs::create_dir_all(dir.join("skip.gif")).unwrap();
+
+        let pat = dir.join("*.gif").to_string_lossy().to_string();
+        let res = expand_file_patterns(&[pat]).unwrap();
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].file_name().unwrap().to_string_lossy(), "a.gif");
+
+        let recursive = format!("{}/**/*.gif", dir.display());
+        let res2 = expand_file_patterns(&[recursive]).unwrap();
+        assert_eq!(res2.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

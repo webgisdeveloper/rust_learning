@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// Formats a DateTime into a clean, human-readable string (YYYY-MM-DD HH:MM:SS).
 pub fn format_date(date: &aws_smithy_types::DateTime) -> String {
@@ -86,9 +86,8 @@ pub struct StatInfo {
     pub content_encoding: Option<String>,
     pub storage_class: Option<String>,
     pub host: String,
-
     pub description: String,
-    pub metadata: HashMap<String, String>,
+    pub metadata: BTreeMap<String, String>,
 }
 
 /// Serialized DTO for stat JSON output matching the original format.
@@ -98,47 +97,64 @@ struct StatJsonDto<'a> {
     key: &'a str,
     bucket: &'a str,
     size: i64,
-    last_modified: String,
+    last_modified: Option<String>,
     #[serde(rename = "eTag")]
-    e_tag: &'a str,
-    content_type: &'a str,
-    content_encoding: &'a str,
-    storage_class: &'a str,
+    e_tag: Option<&'a str>,
+    content_type: Option<&'a str>,
+    content_encoding: Option<&'a str>,
+    storage_class: Option<&'a str>,
     host: &'a str,
     description: &'a str,
-    metadata: &'a HashMap<String, String>,
+    metadata: &'a BTreeMap<String, String>,
+}
+
+const STAT_LABEL_WIDTH: usize = 18;
+
+fn push_field(out: &mut String, label: &str, value: impl std::fmt::Display) {
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(&format!("{label:<STAT_LABEL_WIDTH$}{value}"));
 }
 
 /// Format a `StatInfo` as human-readable aligned text.
+/// Labels are padded so values, including `Content-Encoding`, start in one column.
 pub fn format_stat_human(info: &StatInfo) -> String {
     let last_modified = info
         .last_modified
         .as_ref()
         .map(format_date)
         .unwrap_or_else(|| "-".to_string());
-    let etag = info.etag.as_deref().unwrap_or("-");
-    let content_type = info.content_type.as_deref().unwrap_or("-");
-    let content_encoding = info.content_encoding.as_deref().unwrap_or("-");
-    let storage_class = info.storage_class.as_deref().unwrap_or("-");
 
-    let mut out = format!(
-        "Key:            {}\nBucket:         {}\nSize:           {} bytes\nLast-Modified:  {}\nETag:           {}\nContent-Type:   {}\nContent-Encoding: {}\nStorage-Class:  {}\nHost:           {}\nDescription:    {}",
-        info.key,
-        info.bucket,
-        info.size,
-        last_modified,
-        etag,
-        content_type,
-        content_encoding,
-        storage_class,
-        info.host,
-        info.description
+    let mut out = String::new();
+    push_field(&mut out, "Key:", &info.key);
+    push_field(&mut out, "Bucket:", &info.bucket);
+    push_field(&mut out, "Size:", format!("{} bytes", info.size));
+    push_field(&mut out, "Last-Modified:", &last_modified);
+    push_field(&mut out, "ETag:", info.etag.as_deref().unwrap_or("-"));
+    push_field(
+        &mut out,
+        "Content-Type:",
+        info.content_type.as_deref().unwrap_or("-"),
     );
+    push_field(
+        &mut out,
+        "Content-Encoding:",
+        info.content_encoding.as_deref().unwrap_or("-"),
+    );
+    push_field(
+        &mut out,
+        "Storage-Class:",
+        info.storage_class.as_deref().unwrap_or("-"),
+    );
+    push_field(&mut out, "Host:", &info.host);
+    push_field(&mut out, "Description:", &info.description);
 
+    // BTreeMap iteration is sorted, so extra metadata order is stable.
     let extra: Vec<_> = info
         .metadata
         .iter()
-        .filter(|(k, _)| *k != "host" && *k != "description")
+        .filter(|(k, _)| k.as_str() != "host" && k.as_str() != "description")
         .collect();
     if !extra.is_empty() {
         out.push_str("\nMetadata:");
@@ -154,18 +170,17 @@ pub fn format_stat_json(info: &StatInfo) -> anyhow::Result<String> {
     let last_modified = info
         .last_modified
         .as_ref()
-        .and_then(|d| d.fmt(aws_smithy_types::date_time::Format::DateTime).ok())
-        .unwrap_or_else(|| "-".to_string());
+        .and_then(|d| d.fmt(aws_smithy_types::date_time::Format::DateTime).ok());
 
     let dto = StatJsonDto {
         key: &info.key,
         bucket: &info.bucket,
         size: info.size,
         last_modified,
-        e_tag: info.etag.as_deref().unwrap_or("-"),
-        content_type: info.content_type.as_deref().unwrap_or("-"),
-        content_encoding: info.content_encoding.as_deref().unwrap_or("-"),
-        storage_class: info.storage_class.as_deref().unwrap_or("-"),
+        e_tag: info.etag.as_deref(),
+        content_type: info.content_type.as_deref(),
+        content_encoding: info.content_encoding.as_deref(),
+        storage_class: info.storage_class.as_deref(),
         host: &info.host,
         description: &info.description,
         metadata: &info.metadata,
@@ -229,7 +244,7 @@ mod tests {
             storage_class: Some("STANDARD".to_string()),
             host: "my-host".to_string(),
             description: "Vacation".to_string(),
-            metadata: HashMap::new(),
+            metadata: BTreeMap::new(),
         };
         let out = format_stat_human(&info);
         assert!(out.contains("Key:"));
@@ -246,7 +261,7 @@ mod tests {
 
     #[test]
     fn formats_stat_json_roundtrip() {
-        let mut meta = HashMap::new();
+        let mut meta = BTreeMap::new();
         meta.insert("host".to_string(), "my-host".to_string());
         meta.insert("description".to_string(), "A \"quoted\" desc".to_string());
         let info = StatInfo {
@@ -273,10 +288,11 @@ mod tests {
 
     #[test]
     fn formats_stat_human_shows_extra_metadata() {
-        let mut meta = HashMap::new();
+        let mut meta = BTreeMap::new();
         meta.insert("host".to_string(), "h".to_string());
         meta.insert("description".to_string(), "d".to_string());
-        meta.insert("custom".to_string(), "val".to_string());
+        meta.insert("zeta".to_string(), "z".to_string());
+        meta.insert("alpha".to_string(), "a".to_string());
         let info = StatInfo {
             key: "k".to_string(),
             bucket: "b".to_string(),
@@ -292,7 +308,11 @@ mod tests {
         };
         let out = format_stat_human(&info);
         assert!(out.contains("Metadata:"));
-        assert!(out.contains("custom: val"));
+        assert!(out.contains("alpha: a"));
+        assert!(out.contains("zeta: z"));
+        let alpha = out.find("alpha:").expect("alpha");
+        let zeta = out.find("zeta:").expect("zeta");
+        assert!(alpha < zeta, "metadata keys should be sorted");
     }
 
     #[test]
@@ -308,16 +328,29 @@ mod tests {
             storage_class: None,
             host: "-".to_string(),
             description: "-".to_string(),
-            metadata: HashMap::new(),
+            metadata: BTreeMap::new(),
         };
         let out = format_stat_human(&info);
-        assert!(out.contains("Last-Modified:  -"));
-        assert!(out.contains("ETag:           -"));
-        assert!(out.contains("Content-Type:   -"));
-        assert!(out.contains("Content-Encoding: -"));
-        assert!(out.contains("Storage-Class:  -"));
+        assert_stat_aligned(&out);
+        assert!(out.contains("Last-Modified:"));
+        assert!(out.contains("Content-Encoding:"));
         let json = format_stat_json(&info).unwrap();
-        assert!(json.contains("\"lastModified\":\"-\""));
-        assert!(json.contains("\"eTag\":\"-\""));
+        assert!(json.contains("\"lastModified\":null"));
+        assert!(json.contains("\"eTag\":null"));
+        assert!(json.contains("\"contentType\":null"));
+        assert!(json.contains("\"contentEncoding\":null"));
+        assert!(json.contains("\"storageClass\":null"));
+    }
+
+    fn assert_stat_aligned(out: &str) {
+        for line in out.lines() {
+            if line.is_empty() || line.starts_with("Metadata:") || line.starts_with("  ") {
+                continue;
+            }
+            assert!(
+                line.len() >= STAT_LABEL_WIDTH && !line[STAT_LABEL_WIDTH..].starts_with(' '),
+                "value should start at column {STAT_LABEL_WIDTH}: {line:?}"
+            );
+        }
     }
 }

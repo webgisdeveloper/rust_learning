@@ -40,7 +40,7 @@ pub enum Commands {
 
 /// Shared arguments used by Upload, List and Download.
 /// Using #[derive(Args)] allows us to "flatten" this struct into other argument structs.
-#[derive(Args, Debug)]
+#[derive(Args)]
 pub struct R2Args {
     /// R2 bucket name. The `env` attribute tells clap to check
     /// the environment variable R2_BUCKET if the flag is not provided.
@@ -65,13 +65,26 @@ pub struct R2Args {
     pub secret_key: String,
 }
 
+impl std::fmt::Debug for R2Args {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("R2Args")
+            .field("bucket", &self.bucket)
+            .field("account_id", &self.account_id)
+            .field("endpoint", &self.endpoint)
+            .field("access_key", &self.access_key)
+            .field("secret_key", &"<redacted>")
+            .finish()
+    }
+}
+
 #[derive(Args, Debug)]
 pub struct UploadArgs {
     /// Compose shared R2 arguments into this struct.
     #[command(flatten)]
     pub r2: R2Args,
 
-    /// Local file(s) to upload. Supports wildcards (e.g. "*.gif", "mm*.jpg") to upload all matching files in the current folder.
+    /// Local file(s) to upload. Supports wildcards (e.g. "*.gif", "mm*.jpg").
+    /// `*` does not match `/`; use `**/*.gif` to include subdirectories. Quote patterns so the shell does not expand them.
     /// Shell-expanded lists (e.g. upload *.gif without quotes) and quoted patterns (e.g. upload "*.gif") are both supported.
     #[arg(value_name = "FILE", required = true)]
     pub files: Vec<String>,
@@ -84,7 +97,7 @@ pub struct UploadArgs {
     #[arg(long)]
     pub folder: Option<String>,
 
-    /// Content-Type override (auto-detected if absent).
+    /// Content-Type override (auto-detected if absent). Only valid when uploading a single file.
     #[arg(long)]
     pub content_type: Option<String>,
 
@@ -114,9 +127,10 @@ pub struct DownloadArgs {
     #[command(flatten)]
     pub r2: R2Args,
 
-    /// Object key(s) in R2 to download. Supports wildcards (e.g. "*.gif", "mm*.jpg", "images/*.jpg") to download all matching objects.
-    /// Quoted patterns (e.g. "*.gif") are expanded against remote keys; shell-expanded lists are also supported.
-    /// IMPORTANT: quote wildcards like '*.jpg' to prevent shell from expanding to local filenames (e.g. use "*.jpg" not *.jpg if a local test.jpg exists).
+    /// Object key(s) in R2 to download. Supports wildcards (e.g. "*.gif", "images/*.jpg").
+    /// `*` and `?` do not match `/`; use `**/*.jpg` to match across prefixes.
+    /// Quote patterns so the shell does not expand them to local filenames.
+    /// Multiple keys are saved by filename; two keys with the same filename are refused.
     #[arg(value_name = "KEY", required = true)]
     pub keys: Vec<String>,
 
@@ -135,11 +149,16 @@ pub struct DeleteArgs {
     #[command(flatten)]
     pub r2: R2Args,
 
-    /// Object key(s) in R2 to delete. Supports wildcards (e.g. "*.gif", "mm*.jpg", "images/*.jpg") to delete all matching objects.
-    /// Quoted patterns (e.g. "*.gif") are expanded against remote keys; shell-expanded lists are also supported.
-    /// IMPORTANT: quote wildcards like '*.jpg' to prevent shell from expanding to local filenames (e.g. use "*.jpg" not *.jpg if a local test.jpg exists) — otherwise the literal local name (e.g. test.jpg) will be deleted remotely instead of all .jpg objects.
+    /// Object key(s) in R2 to delete. Supports wildcards (e.g. "*.gif", "images/*.jpg").
+    /// `*` and `?` do not match `/`; use `**/*.jpg` to match across prefixes. `delete "*"` deletes only keys with no `/`.
+    /// Quote patterns so the shell does not expand them to local filenames.
+    /// Wildcard deletes print the resolved keys and prompt unless `--yes` is set.
     #[arg(value_name = "KEY", required = true)]
     pub keys: Vec<String>,
+
+    /// Skip the confirmation prompt for wildcard deletes. Required when stdin is not a terminal.
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Args, Debug)]
@@ -647,5 +666,40 @@ mod tests {
         ])
         .unwrap_err();
         assert!(err.to_string().contains("required"));
+    }
+
+    #[test]
+    fn parses_delete_yes() {
+        let cli = Cli::try_parse_from([
+            "cloudflare_r2",
+            "delete",
+            "*.jpg",
+            "--yes",
+            "--bucket",
+            "my-bucket",
+            "--access-key",
+            "ak",
+            "--secret-key",
+            "sk",
+        ])
+        .expect("parse should succeed");
+        let Commands::Delete(args) = cli.command else {
+            panic!("expected delete");
+        };
+        assert!(args.yes);
+    }
+
+    #[test]
+    fn debug_redacts_secret_key() {
+        let args = R2Args {
+            bucket: "b".to_string(),
+            account_id: None,
+            endpoint: None,
+            access_key: "ak".to_string(),
+            secret_key: "super-secret".to_string(),
+        };
+        let rendered = format!("{args:?}");
+        assert!(rendered.contains("<redacted>"));
+        assert!(!rendered.contains("super-secret"));
     }
 }

@@ -13,10 +13,13 @@ use cli::{Cli, Commands};
 /// #[tokio::main] initializes the Tokio async runtime, allowing us to use `async fn main`.
 #[tokio::main]
 async fn main() -> Result<()> {
-    // dotenvy::dotenv() looks for a .env file in the current directory
-    // and loads its contents into environment variables.
-    // .ok() converts the Result to Option, ignoring errors if the file is missing.
-    let _ = dotenvy::dotenv();
+    // Load .env when present. A missing file is fine; a malformed one is not,
+    // otherwise the next failure looks like missing credentials.
+    match dotenvy::dotenv() {
+        Ok(_) => {}
+        Err(err) if err.not_found() => {}
+        Err(err) => eprintln!("warning: failed to load .env: {err}"),
+    }
 
     // Parse command line arguments into the Cli struct defined in cli.rs
     let cli = Cli::parse();

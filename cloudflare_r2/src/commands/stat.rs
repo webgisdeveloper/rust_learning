@@ -2,6 +2,7 @@ use crate::cli::StatArgs;
 use crate::client::{build_client, endpoint_for};
 use crate::format::{StatInfo, format_stat_human, format_stat_json};
 use anyhow::{Context, bail};
+use std::collections::BTreeMap;
 
 pub async fn run_stat(args: StatArgs, verbose: bool) -> anyhow::Result<()> {
     let key = args.key.trim();
@@ -17,7 +18,7 @@ pub async fn run_stat(args: StatArgs, verbose: bool) -> anyhow::Result<()> {
         );
     }
 
-    let client = build_client(&endpoint_url, &args.r2.access_key, &args.r2.secret_key).await;
+    let client = build_client(&endpoint_url, &args.r2.access_key, &args.r2.secret_key);
     let info = head_stat(&client, &args.r2.bucket, key).await?;
 
     if args.json {
@@ -56,7 +57,12 @@ pub async fn head_stat(
     let content_encoding = res.content_encoding().map(|s| s.to_string());
     let storage_class = res.storage_class().map(|s| s.as_str().to_string());
 
-    let meta_map = res.metadata().cloned().unwrap_or_default();
+    let meta_map: BTreeMap<String, String> = res
+        .metadata()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let host = meta_map
         .get("host")
         .cloned()
