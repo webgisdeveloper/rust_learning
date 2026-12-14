@@ -165,19 +165,33 @@ pub(crate) fn replace_emojis_with_warnings(text: &str) -> (String, Vec<EmojiWarn
 /// Lazily-initialized regex that matches any HTML tag like `<p>`, `</a>`, `<br/>`.
 static HTML_RE: OnceLock<Regex> = OnceLock::new();
 
+/// Matches `<br>`, `<br/>`, `<br />` (case-insensitive) — a line break.
+static BR_RE: OnceLock<Regex> = OnceLock::new();
+
+/// Matches `</p>` (case-insensitive) — a paragraph break.
+static P_END_RE: OnceLock<Regex> = OnceLock::new();
+
 /// Strips HTML tags and decodes HTML entities.
 ///
 /// Mastodon returns status `content` as HTML (e.g. `"<p>Hello &amp; <a>world</a></p>"`).
 /// For a terminal we want plain text: `"Hello & world"`.
 ///
 /// Steps:
-/// 1. Remove all `<...>` tags via regex (simple but sufficient for display).
+/// 1. Turn block-level tags into whitespace so text does not run together:
+///    `<br>` → `\n`, `</p>` → `\n\n` (a blank line between paragraphs).
+/// 2. Remove all remaining `<...>` tags via regex (simple but sufficient for display).
 ///    A full HTML parser would be more robust but heavier.
-/// 2. Decode entities like `&gt;` → `>`, `&amp;` → `&` via `html_escape`.
+/// 3. Decode entities like `&gt;` → `>`, `&amp;` → `&` via `html_escape`.
+/// 4. Trim leading/trailing whitespace left over from the final `</p>`.
 pub(crate) fn clean_html(text: &str) -> String {
+    let br = BR_RE.get_or_init(|| Regex::new(r"(?i)<br\s*/?>").unwrap());
+    let p_end = P_END_RE.get_or_init(|| Regex::new(r"(?i)</p\s*>").unwrap());
     let re = HTML_RE.get_or_init(|| Regex::new(r"<[^>]*>").unwrap());
-    let stripped = re.replace_all(text, "");
-    html_escape::decode_html_entities(&stripped).into_owned()
+
+    let with_breaks = br.replace_all(text, "\n");
+    let with_breaks = p_end.replace_all(&with_breaks, "\n\n");
+    let stripped = re.replace_all(&with_breaks, "");
+    html_escape::decode_html_entities(&stripped).trim().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -398,6 +412,26 @@ mod tests {
     #[test]
     fn cleans_html() {
         assert_eq!(clean_html("<strong>Bold</strong> &amp; text"), "Bold & text");
+    }
+
+    #[test]
+    fn clean_html_separates_paragraphs() {
+        assert_eq!(clean_html("<p>One</p><p>Two</p>"), "One\n\nTwo");
+    }
+
+    #[test]
+    fn clean_html_converts_line_breaks() {
+        assert_eq!(clean_html("<p>Line<br>Line<br/>Line<BR />End</p>"), "Line\nLine\nLine\nEnd");
+    }
+
+    #[test]
+    fn formats_multi_paragraph_status() {
+        let formatted = format_status(0, &status("<p>One</p><p>Two</p>"));
+        let lines: Vec<&str> = formatted.lines().collect();
+        // top border, "One", blank, "Two", bottom border
+        assert_eq!(lines.len(), 5);
+        assert!(lines[1].starts_with("│ One"));
+        assert!(lines[3].starts_with("│ Two"));
     }
 
     #[test]

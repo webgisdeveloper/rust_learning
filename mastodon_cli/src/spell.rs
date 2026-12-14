@@ -83,6 +83,15 @@ static BUILTIN_WORDS: &[&str] = &[
     "welcome", "hi", "hey", "yes", "yeah", "nope", "ok", "okay", "fine", "sure",
 ];
 
+/// Hash-set view of `BUILTIN_WORDS` for O(1) membership checks.
+static BUILTIN_SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+
+fn is_builtin_word(word: &str) -> bool {
+    BUILTIN_SET
+        .get_or_init(|| BUILTIN_WORDS.iter().copied().collect())
+        .contains(word)
+}
+
 /// Lazy static initialized default spell checker.
 static DEFAULT_CHECKER: OnceLock<SpellChecker> = OnceLock::new();
 
@@ -283,7 +292,7 @@ impl SpellChecker {
             }
 
             let dist = levenshtein(&query_lc, dict_word);
-            let is_builtin = BUILTIN_WORDS.contains(&dict_word.as_str());
+            let is_builtin = is_builtin_word(dict_word.as_str());
             let freq_rank = if is_builtin { 0 } else { 1 };
 
             // Accept candidates with Levenshtein distance <= 2, or distance <= 3 for long words (> 6 chars)
@@ -442,11 +451,15 @@ pub(crate) fn tokenize(text: &str) -> Vec<String> {
 ///
 /// Returns a list of `SpellWarning`s for any unrecognised words.
 pub(crate) fn check_message(text: &str, custom_dict: Option<&Path>) -> Vec<SpellWarning> {
-    let checker = match custom_dict {
-        Some(p) => SpellChecker::load(Some(p)),
-        None => DEFAULT_CHECKER
-            .get_or_init(|| SpellChecker::load(None))
-            .clone(),
+    // Borrow the cached default checker (no clone); only a custom dictionary
+    // forces a fresh, owned load.
+    let custom_checker;
+    let checker: &SpellChecker = match custom_dict {
+        Some(p) => {
+            custom_checker = SpellChecker::load(Some(p));
+            &custom_checker
+        }
+        None => DEFAULT_CHECKER.get_or_init(|| SpellChecker::load(None)),
     };
 
     let tokens = tokenize(text);

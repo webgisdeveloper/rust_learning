@@ -13,10 +13,11 @@
 - **Instance**: `--instance` → `MASTODON_INSTANCE` → `https://mastodon.social`. Use `api::normalize_instance` / `api::api_url(instance, path)`; never hard-code host outside `main.rs:DEFAULT_INSTANCE`.
 
 ## Project Structure (Phase 0)
-- `src/main.rs` — `DEFAULT_INSTANCE`, `resolve_instance()`, `#[tokio::main]`, `Client` reuse, POST/GET branch
+- `src/main.rs` — `DEFAULT_INSTANCE`, `resolve_instance()`, `#[tokio::main]` → `run()` returns `Result` (no `process::exit`), `Client` with timeouts (10s connect/30s total, 120s upload), `post_status`/`list_statuses`
 - `src/cli.rs` — `Args: Parser` (`message?`, `image?`, `token?`, `instance?`, `list` 1..=40 default 5, `spell_check`, `no_spell_check`, `custom_dict`)
 - `src/api.rs` — `normalize_instance`, `api_url`, `StatusRequest`/`Account`/`Status`, `upload_media` (multipart, Bearer)
 - `src/format.rs` — `replace_emojis` (`OnceLock<Regex>`), `clean_html`, `wrap_text` (`UnicodeWidthStr`), `format_status` (76/72, `saturating_sub`)
+- `src/prompt.rs` — interactive emoji-shortcode prompt (`resolve_emoji_warnings`, reader/writer injected; never calls `process::exit`)
 - `src/spell.rs` — US English (`en_US`) spell checker, tokenization (filtering URLs, handles, hashtags, emojis, acronyms), edit-distance suggestions, personal/custom dictionary persistence
 - `pub(crate)` throughout; `Cargo.toml` edition 2024
 
@@ -33,5 +34,5 @@
 - Reuse `Client::new()`; validate via `clap value_parser`; keep `format.rs` and `spell.rs` pure/testable
 
 ## Verification
-- `cargo check` / `cargo test` (29 tests: emoji/html/wrap/box/URL/spell check/tokenization/custom dict/interactive prompts) / `cargo build --release`
+- `cargo check` / `cargo test` (36 tests: emoji/html/wrap/box/URL/spell check/tokenization/custom dict/interactive prompts) / `cargo build --release`
 

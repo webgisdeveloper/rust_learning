@@ -165,6 +165,8 @@ pub(crate) async fn upload_media(
         .post(url)
         .header(AUTHORIZATION, format!("Bearer {token}"))
         .multipart(form)
+        // Uploads can be large — override the client's shorter default timeout.
+        .timeout(std::time::Duration::from_secs(120))
         .send()
         .await?;
 
